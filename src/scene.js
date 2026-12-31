@@ -743,7 +743,7 @@ export class FortuneScene {
   toggleFlipPaper() {
     if (this.state !== 'open') return false;
     const flipped = this.paperSlip.toggleFlip();
-    this.audio.playCreak(0.25);
+    this.audio.playPaperFlip();
     this.onFlipChanged?.(flipped);
     return flipped;
   }
@@ -872,9 +872,10 @@ export class FortuneScene {
     };
 
     const onPointerDown = (e) => {
+      if (e.target !== el) return;
       this.audio.unlock();
       el.setPointerCapture(e.pointerId);
-      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, startState: this.state });
       el.classList.add('dragging');
 
       if (this.activePointers.size === 1) {
@@ -931,16 +932,19 @@ export class FortuneScene {
     };
 
     const onPointerUp = (e) => {
+      // Critical: ignore pointerups from UI buttons (Flip, Copy, Another, Settings, 108)
+      const ptr = this.activePointers.get(e.pointerId);
+      if (!ptr) return;
       this.activePointers.delete(e.pointerId);
       if (this.activePointers.size === 0) {
         el.classList.remove('dragging');
         if (this.dragMoved < 11) {
-          if (this.state === 'whole') {
+          if (ptr.startState === 'whole' && this.state === 'whole') {
             const step = 0.36 / Math.max(0.6, this.settings.crackTension || 1.0);
             this.tapStress = Math.min(1.05, this.tapStress + step);
             this.applyTension(this.tapStress, { isTap: true });
-          } else if (this.state === 'open') {
-            // Tapping the revealed 3D paper slip flips it over to read Chinese/Pinyin/Lucky Numbers!
+          } else if (ptr.startState === 'open' && this.state === 'open' && this.revealTime > 0.75) {
+            // Only flip when deliberately tapping the already-revealed English paper slip!
             this.toggleFlipPaper();
           }
         }

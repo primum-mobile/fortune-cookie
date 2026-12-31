@@ -1,20 +1,34 @@
 /**
- * Procedural Web Audio & Haptics Engine (zero external audio files needed).
- * Synthesizes:
- *   - Dry baked-wafer stress creaks as you pull/bend the cookie
- *   - Layered crisp biscuit fracture snap + cascading micro-crumb crackles
- *   - Delicate handmade rice-paper unfold flutter
- *   - Warm distant New Year bronze temple bell harmonic (Joya no Kane)
+ * Authentic Sampled Foley Audio & Haptics Engine.
+ * Pre-fetches real studio biscuit/wafer fracture snaps, dry stress micro-cracks,
+ * thin paper slip unfolds, and crisp paper flip flicks (12 clips, ~85 KB total),
+ * decoded into Web Audio API AudioBuffers for zero-latency mobile playback,
+ * layered with subtle natural pitch variation and optional distant temple bell harmonic.
  */
+
+const SAMPLE_MANIFEST = {
+  cracks: ['crack_1.mp3', 'crack_2.mp3', 'crack_3.mp3', 'crack_4.mp3', 'crack_5.mp3'],
+  creaks: ['creak_1.mp3', 'creak_2.mp3', 'creak_3.mp3'],
+  unfolds: ['paper_unfold_1.mp3', 'paper_unfold_2.mp3'],
+  flips: ['paper_flip_1.mp3', 'paper_flip_2.mp3'],
+};
 
 export class TeaHouseAudio {
   constructor() {
     this.ctx = null;
-    this.noiseBuffer = null;
     this.enabled = true;
     this.hapticsEnabled = true;
-    this.bellVolume = 0.34;
+    this.bellVolume = 0.22;
     this.lastCreakTime = 0;
+    this.lastPicked = new Map();
+
+    // Raw ArrayBuffers fetched eagerly on boot (so decoding after first user gesture is instant)
+    this.rawFiles = new Map();
+    this.decodedNames = new Set();
+    this.buffers = { cracks: [], creaks: [], unfolds: [], flips: [] };
+    this.decodingStarted = false;
+
+    this.prefetchRawSamples();
   }
 
   configure({ soundEnabled, hapticsEnabled, bellVolume }) {
@@ -23,27 +37,56 @@ export class TeaHouseAudio {
     if (typeof bellVolume === 'number') this.bellVolume = bellVolume;
   }
 
+  prefetchRawSamples() {
+    const base = `${import.meta.env.BASE_URL || './'}assets/audio/`;
+    const allNames = Object.values(SAMPLE_MANIFEST).flat();
+    for (const name of allNames) {
+      fetch(`${base}${name}`)
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .then((ab) => {
+          if (!ab) return;
+          this.rawFiles.set(name, ab);
+          if (this.ctx) {
+            this.decodeSingle(name, ab);
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  async decodeSingle(name, arrayBuf) {
+    if (!this.ctx || this.decodedNames.has(name)) return;
+    this.decodedNames.add(name);
+    try {
+      // Slice copy because decodeAudioData detaches the ArrayBuffer
+      const audioBuf = await this.ctx.decodeAudioData(arrayBuf.slice(0));
+      for (const [group, list] of Object.entries(SAMPLE_MANIFEST)) {
+        if (list.includes(name)) {
+          this.buffers[group].push(audioBuf);
+          break;
+        }
+      }
+    } catch {
+      // Ignore decode failure on restricted codecs
+    }
+  }
+
   unlock() {
     if (!this.enabled) return;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
-      this.noiseBuffer = this.createNoiseBuffer(this.ctx, 1.5);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
-  }
-
-  createNoiseBuffer(ctx, durationSec) {
-    const length = Math.floor(ctx.sampleRate * durationSec);
-    const buf = ctx.createBuffer(1, length, ctx.sampleRate);
-    const ch = buf.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      ch[i] = Math.random() * 2 - 1;
+    if (!this.decodingStarted) {
+      this.decodingStarted = true;
+      for (const [name, ab] of this.rawFiles.entries()) {
+        this.decodeSingle(name, ab);
+      }
     }
-    return buf;
   }
 
   vibrate(pattern) {
@@ -57,190 +100,149 @@ export class TeaHouseAudio {
     }
   }
 
-  /** Dry tactile wafer creak tick during pull tension or initial taps */
+  pickBuffer(group) {
+    const arr = this.buffers[group];
+    if (!arr || !arr.length) return null;
+    if (arr.length === 1) return arr[0];
+    const prev = this.lastPicked.get(group);
+    let idx = Math.floor(Math.random() * arr.length);
+    if (idx === prev) idx = (idx + 1) % arr.length;
+    this.lastPicked.set(group, idx);
+    return arr[idx];
+  }
+
+  playBuffer(buf, { gain = 1.0, rate = 1.0, delay = 0, lowpass = 0 } = {}) {
+    if (!this.ctx || !buf) return false;
+    const now = this.ctx.currentTime + delay;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(gain, now);
+
+    if (lowpass > 0) {
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(lowpass, now);
+      src.connect(lp).connect(g).connect(this.ctx.destination);
+    } else {
+      src.connect(g).connect(this.ctx.destination);
+    }
+
+    src.start(now);
+    return true;
+  }
+
+  /** Dry tactile wafer stress micro-crack during pull tension or taps */
   playCreak(intensity = 0.5) {
     this.vibrate(Math.round(8 + intensity * 14));
     if (!this.enabled) return;
     this.unlock();
-    if (!this.ctx || !this.noiseBuffer) return;
+    if (!this.ctx) return;
 
     const now = this.ctx.currentTime;
-    if (now - this.lastCreakTime < 0.055) return;
+    if (now - this.lastCreakTime < 0.065) return;
     this.lastCreakTime = now;
 
-    // 2–3 tiny dry stress-fracture clicks
-    const clicks = 1 + (intensity > 0.55 ? 2 : 1);
-    for (let i = 0; i < clicks; i++) {
-      const t0 = now + i * (0.012 + Math.random() * 0.015);
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(1900 + Math.random() * 2300 + intensity * 900, t0);
-      filter.Q.setValueAtTime(4.2, t0);
-
-      const gain = this.ctx.createGain();
-      const peak = (0.09 + intensity * 0.16) * (1 - i * 0.22);
-      gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.exponentialRampToValueAtTime(peak, t0 + 0.003);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.028 + Math.random() * 0.018);
-
-      src.connect(filter).connect(gain).connect(this.ctx.destination);
-      src.start(t0, Math.random() * 0.6, 0.06);
+    const buf = this.pickBuffer('creaks');
+    if (buf) {
+      const rate = 0.94 + Math.random() * 0.14 + intensity * 0.08;
+      this.playBuffer(buf, { gain: 0.34 + intensity * 0.42, rate });
     }
   }
 
-  /** Crisp hollow golden wafer snap + cascading crumb crackle */
+  /** Crisp real fortune-cookie snap + secondary flaky crumbs settling on the ceramic dish */
   playCrackSnap() {
-    // Rich tactile burst pattern for mobile vibration motors
-    this.vibrate([26, 22, 42, 18, 12]);
+    this.vibrate([24, 18, 38, 14, 10]);
     if (!this.enabled) return;
     this.unlock();
-    if (!this.ctx || !this.noiseBuffer) return;
+    if (!this.ctx) return;
 
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
+    const mainBuf = this.pickBuffer('cracks');
+    if (mainBuf) {
+      // Main crispy dry wafer snap with slight natural pitch variation
+      const rate = 0.95 + Math.random() * 0.11;
+      this.playBuffer(mainBuf, { gain: 0.96, rate });
 
-    // 1) Sharp dry snap transient (high-mid crunchy burst)
-    const snapSrc = ctx.createBufferSource();
-    snapSrc.buffer = this.noiseBuffer;
-
-    const snapHP = ctx.createBiquadFilter();
-    snapHP.type = 'highpass';
-    snapHP.frequency.setValueAtTime(1150, now);
-
-    const snapPeak = ctx.createBiquadFilter();
-    snapPeak.type = 'peaking';
-    snapPeak.frequency.setValueAtTime(3400, now);
-    snapPeak.Q.setValueAtTime(1.4, now);
-    snapPeak.gain.setValueAtTime(9, now);
-
-    const snapGain = ctx.createGain();
-    snapGain.gain.setValueAtTime(0.001, now);
-    snapGain.gain.exponentialRampToValueAtTime(0.68, now + 0.0025);
-    snapGain.gain.exponentialRampToValueAtTime(0.11, now + 0.024);
-    snapGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
-
-    snapSrc.connect(snapHP).connect(snapPeak).connect(snapGain).connect(ctx.destination);
-    snapSrc.start(now, 0.05, 0.16);
-
-    // 2) Hollow baked shell resonant "pop" body
-    const bodyOsc = ctx.createOscillator();
-    bodyOsc.type = 'triangle';
-    bodyOsc.frequency.setValueAtTime(520, now);
-    bodyOsc.frequency.exponentialRampToValueAtTime(145, now + 0.048);
-
-    const bodyGain = ctx.createGain();
-    bodyGain.gain.setValueAtTime(0.28, now);
-    bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.058);
-
-    bodyOsc.connect(bodyGain).connect(ctx.destination);
-    bodyOsc.start(now);
-    bodyOsc.stop(now + 0.065);
-
-    // 3) Secondary fracture crackle & falling biscuit crumbs on lacquer table
-    for (let i = 0; i < 11; i++) {
-      const delay = 0.015 + Math.pow(i / 11, 1.55) * 0.34 + Math.random() * 0.02;
-      const t0 = now + delay;
-      const crumb = ctx.createBufferSource();
-      crumb.buffer = this.noiseBuffer;
-
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(2200 + Math.random() * 3800, t0);
-      bp.Q.setValueAtTime(3.2 + Math.random() * 3.5, t0);
-
-      const g = ctx.createGain();
-      const amp = (0.22 * (1 - i / 13) + 0.04) * (0.65 + Math.random() * 0.45);
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(amp, t0 + 0.002);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.016 + Math.random() * 0.018);
-
-      crumb.connect(bp).connect(g).connect(ctx.destination);
-      crumb.start(t0, Math.random() * 0.9, 0.045);
+      // Subtle delayed tiny crumb micro-crackles as shards hit the stoneware dish
+      const crumbA = this.pickBuffer('creaks');
+      if (crumbA) {
+        this.playBuffer(crumbA, { gain: 0.24, rate: 1.08 + Math.random() * 0.18, delay: 0.11 });
+      }
+      const crumbB = this.pickBuffer('creaks');
+      if (crumbB) {
+        this.playBuffer(crumbB, { gain: 0.15, rate: 1.18 + Math.random() * 0.22, delay: 0.22 });
+      }
     }
   }
 
-  /** Soft handmade washi rice-paper rustle + subtle distant temple bell chime */
+  /** Crisp real thin paper slip unfold rustle + optional gentle distant New Year bronze bell */
   playPaperReveal() {
     if (!this.enabled) return;
     this.unlock();
-    if (!this.ctx || !this.noiseBuffer) return;
+    if (!this.ctx) return;
 
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
+    const unfoldBuf = this.pickBuffer('unfolds');
+    if (unfoldBuf) {
+      this.playBuffer(unfoldBuf, { gain: 0.58, rate: 0.96 + Math.random() * 0.08 });
+    }
 
-    // 1) Airy paper unfold swoosh
-    const paperSrc = ctx.createBufferSource();
-    paperSrc.buffer = this.noiseBuffer;
-
-    const paperBP = ctx.createBiquadFilter();
-    paperBP.type = 'bandpass';
-    paperBP.frequency.setValueAtTime(1200, now);
-    paperBP.frequency.exponentialRampToValueAtTime(2600, now + 0.28);
-    paperBP.Q.setValueAtTime(1.1, now);
-
-    const paperGain = ctx.createGain();
-    paperGain.gain.setValueAtTime(0.0001, now);
-    paperGain.gain.linearRampToValueAtTime(0.085, now + 0.14);
-    paperGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.56);
-
-    paperSrc.connect(paperBP).connect(paperGain).connect(ctx.destination);
-    paperSrc.start(now, 0.2, 0.62);
-
-    // 2) Subtle distant New Year temple bronze bell (inharmonic warm partials)
+    // Optional understated distant bronze temple bell harmonic (tunable in Settings)
     if (this.bellVolume > 0.01) {
-      const baseFreq = 261.63; // Warm resonant C4 temple chime
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+      const baseFreq = 261.63;
       const partials = [
-        { mult: 1.0, gain: 0.42, decay: 3.4 },
-        { mult: 2.008, gain: 0.24, decay: 2.4 },
-        { mult: 2.756, gain: 0.11, decay: 1.55 },
-        { mult: 3.98, gain: 0.05, decay: 0.95 },
+        { mult: 1.0, gain: 0.38, decay: 3.2 },
+        { mult: 2.008, gain: 0.20, decay: 2.1 },
+        { mult: 2.756, gain: 0.09, decay: 1.4 },
       ];
-
       const masterBell = ctx.createGain();
-      masterBell.gain.setValueAtTime(this.bellVolume * 0.22, now + 0.08);
+      masterBell.gain.setValueAtTime(this.bellVolume * 0.16, now + 0.09);
       masterBell.connect(ctx.destination);
 
       for (const p of partials) {
         const osc = ctx.createOscillator();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(baseFreq * p.mult, now + 0.08);
+        osc.frequency.setValueAtTime(baseFreq * p.mult, now + 0.09);
 
         const pg = ctx.createGain();
-        pg.gain.setValueAtTime(0.0001, now + 0.08);
-        pg.gain.linearRampToValueAtTime(p.gain, now + 0.11);
-        pg.gain.exponentialRampToValueAtTime(0.0001, now + 0.11 + p.decay);
+        pg.gain.setValueAtTime(0.0001, now + 0.09);
+        pg.gain.linearRampToValueAtTime(p.gain, now + 0.13);
+        pg.gain.exponentialRampToValueAtTime(0.0001, now + 0.13 + p.decay);
 
         osc.connect(pg).connect(masterBell);
-        osc.start(now + 0.08);
-        osc.stop(now + 0.15 + p.decay);
+        osc.start(now + 0.09);
+        osc.stop(now + 0.16 + p.decay);
       }
     }
   }
 
-  /** Soft gentle ceramic clink when placing a fresh cookie on the saucer */
-  playFreshCookie() {
-    this.vibrate(10);
+  /** Dedicated real crisp small-paper flip flick when turning the slip to read front/back */
+  playPaperFlip() {
+    this.vibrate(8);
     if (!this.enabled) return;
     this.unlock();
     if (!this.ctx) return;
 
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(780, now);
-    osc.frequency.exponentialRampToValueAtTime(420, now + 0.06);
+    const flipBuf = this.pickBuffer('flips') || this.pickBuffer('unfolds');
+    if (flipBuf) {
+      this.playBuffer(flipBuf, { gain: 0.56, rate: 0.96 + Math.random() * 0.1 });
+    }
+  }
 
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.055, now + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+  /** Soft gentle tactile settle when a fresh cookie is placed onto the stoneware dish */
+  playFreshCookie() {
+    this.vibrate(9);
+    if (!this.enabled) return;
+    this.unlock();
+    if (!this.ctx) return;
 
-    osc.connect(g).connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.1);
+    const creakBuf = this.pickBuffer('creaks');
+    if (creakBuf) {
+      // Softened low-passed wafer settle touch on ceramic
+      this.playBuffer(creakBuf, { gain: 0.22, rate: 0.78, lowpass: 1400 });
+    }
   }
 }
