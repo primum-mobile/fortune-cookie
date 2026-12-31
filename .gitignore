@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.DS_Store
+dev-panel-settings.json
+dev-panel-settings.json.tmp
+*.log
