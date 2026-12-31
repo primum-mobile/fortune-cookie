@@ -1,9 +1,9 @@
 /**
  * Authentic Sampled Foley Audio & Haptics Engine.
- * Pre-fetches real studio biscuit/wafer fracture snaps, dry stress micro-cracks,
- * thin paper slip unfolds, and crisp paper flip flicks (12 clips, ~85 KB total),
- * decoded into Web Audio API AudioBuffers for zero-latency mobile playback,
- * layered with subtle natural pitch variation and optional distant temple bell harmonic.
+ * Pre-fetches real close-mic recordings of actual fortune cookies and crisp baked
+ * wafer cookies breaking by hand, delicate wafer micro-fractures, thin paper slip
+ * unfolds, and crisp paper flip flicks (12 clips, ~85 KB total), decoded into Web
+ * Audio API AudioBuffers for zero-latency mobile playback.
  */
 
 const SAMPLE_MANIFEST = {
@@ -111,24 +111,32 @@ export class TeaHouseAudio {
     return arr[idx];
   }
 
-  playBuffer(buf, { gain = 1.0, rate = 1.0, delay = 0, lowpass = 0 } = {}) {
+  playBuffer(buf, { gain = 1.0, rate = 1.0, delay = 0, lowpass = 0, highpass = 0 } = {}) {
     if (!this.ctx || !buf) return false;
     const now = this.ctx.currentTime + delay;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.setValueAtTime(rate, now);
 
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(gain, now);
-
+    let node = src;
+    if (highpass > 0) {
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(highpass, now);
+      node.connect(hp);
+      node = hp;
+    }
     if (lowpass > 0) {
       const lp = this.ctx.createBiquadFilter();
       lp.type = 'lowpass';
       lp.frequency.setValueAtTime(lowpass, now);
-      src.connect(lp).connect(g).connect(this.ctx.destination);
-    } else {
-      src.connect(g).connect(this.ctx.destination);
+      node.connect(lp);
+      node = lp;
     }
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(gain, now);
+    node.connect(g).connect(this.ctx.destination);
 
     src.start(now);
     return true;
@@ -147,12 +155,12 @@ export class TeaHouseAudio {
 
     const buf = this.pickBuffer('creaks');
     if (buf) {
-      const rate = 0.94 + Math.random() * 0.14 + intensity * 0.08;
-      this.playBuffer(buf, { gain: 0.34 + intensity * 0.42, rate });
+      const rate = 0.98 + Math.random() * 0.12 + intensity * 0.06;
+      this.playBuffer(buf, { gain: 0.36 + intensity * 0.44, rate });
     }
   }
 
-  /** Crisp real fortune-cookie snap + secondary flaky crumbs settling on the ceramic dish */
+  /** Crisp real fortune-cookie snap + faint airy crumb flakes settling on the ceramic dish */
   playCrackSnap() {
     this.vibrate([24, 18, 38, 14, 10]);
     if (!this.enabled) return;
@@ -161,18 +169,19 @@ export class TeaHouseAudio {
 
     const mainBuf = this.pickBuffer('cracks');
     if (mainBuf) {
-      // Main crispy dry wafer snap with slight natural pitch variation
-      const rate = 0.95 + Math.random() * 0.11;
-      this.playBuffer(mainBuf, { gain: 0.96, rate });
+      // Pure real fortune-cookie / crisp wafer break with tiny natural pitch variation
+      const rate = 0.97 + Math.random() * 0.07;
+      this.playBuffer(mainBuf, { gain: 1.0, rate });
 
-      // Subtle delayed tiny crumb micro-crackles as shards hit the stoneware dish
-      const crumbA = this.pickBuffer('creaks');
-      if (crumbA) {
-        this.playBuffer(crumbA, { gain: 0.24, rate: 1.08 + Math.random() * 0.18, delay: 0.11 });
-      }
-      const crumbB = this.pickBuffer('creaks');
-      if (crumbB) {
-        this.playBuffer(crumbB, { gain: 0.15, rate: 1.18 + Math.random() * 0.22, delay: 0.22 });
+      // Single faint airy crumb-flake tick as tiny wafer shards land on stoneware
+      const crumb = this.pickBuffer('creaks');
+      if (crumb) {
+        this.playBuffer(crumb, {
+          gain: 0.11,
+          rate: 1.18 + Math.random() * 0.18,
+          delay: 0.28 + Math.random() * 0.08,
+          highpass: 2400,
+        });
       }
     }
   }
@@ -232,7 +241,7 @@ export class TeaHouseAudio {
     }
   }
 
-  /** Soft gentle tactile settle when a fresh cookie is placed onto the stoneware dish */
+  /** Soft light dry wafer touch when a fresh cookie is set onto the stoneware dish */
   playFreshCookie() {
     this.vibrate(9);
     if (!this.enabled) return;
@@ -241,8 +250,8 @@ export class TeaHouseAudio {
 
     const creakBuf = this.pickBuffer('creaks');
     if (creakBuf) {
-      // Softened low-passed wafer settle touch on ceramic
-      this.playBuffer(creakBuf, { gain: 0.22, rate: 0.78, lowpass: 1400 });
+      // Delicate high-passed airy wafer set-down (never a pitched-down dull knock)
+      this.playBuffer(creakBuf, { gain: 0.11, rate: 1.08, highpass: 1400, lowpass: 5600 });
     }
   }
 }
